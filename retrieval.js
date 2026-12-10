@@ -42,6 +42,16 @@
     return t.replace(PUNCT, "");
   }
 
+  /* 「轻归一化」：保留撇号，用来做术语/符号匹配。
+   * 中文课件里 d′ 常写成 d'、β 是单个希腊字母——这些都没法进 bigram，
+   * 只能靠术语表直接查。所以先统一撇号写法，再只去空白和标点（留着 ' ）。 */
+  const LITE_PUNCT = /[\s，。？！、：；（）()「」『』“”‘’\-—–·…\/\\|,.!?;:%\[\]{}<>《》〈〉=+*&^$#@~`]+/g;
+  function liteNorm(s) {
+    let t = String(s == null ? "" : s).toLowerCase();
+    if (t.normalize) { try { t = t.normalize("NFKC"); } catch (e) {} }
+    return t.replace(/[′’‘´`]/g, "'").replace(LITE_PUNCT, "");
+  }
+
   function stripStop(t) {
     for (let i = 0; i < STOP.length; i++) {
       const w = STOP[i];
@@ -79,20 +89,83 @@
     const pg = PAGES[idx];
     const tN = norm(pg.t);
     const full = tN + norm(pg.x);
-    INDEX[idx] = { t: tN, full: full, T: bigrams(tN), P: bigrams(full) };
+    INDEX[idx] = {
+      t: tN, full: full, T: bigrams(tN), P: bigrams(full),
+      liteT: liteNorm(pg.t), liteB: liteNorm(pg.x)
+    };
     return INDEX[idx];
   }
 
-  /** 周术语命中加分：查询里出现了某周的专有术语，该周的页整体加分 */
-  function weekBonus(queryNorm) {
-    const bonus = {};
+  /* 同义组：同一个概念的几种叫法要能互相命中。
+   * 课程讲义里「情境意识」几乎都写成「态势感知」，学生按教材写「情境意识」就查不到；
+   * 「认知负荷 / 心理负荷 / 工作负荷」在教学里也是同一件事的三个口径。 */
+  const SYN_GROUPS = [
+    ["情境意识", "态势感知", "situation awareness", "sa"],
+    ["认知负荷", "心理负荷", "工作负荷", "负荷"],
+    ["d′", "d'", "d-prime", "d prime", "辨别力", "敏感性"],
+    ["β", "贝塔", "判定标准", "决策标准"],
+    ["组块", "chunk"],
+    ["告警", "报警", "alert"],
+    ["误报", "虚警", "false alarm"],
+    ["颜色编码", "色彩编码"],
+    ["工作记忆", "短时记忆"]
+  ];
+
+  /* 术语索引：术语 -> {weeks: 属于哪几周, aliases: 同义说法} */
+  const TERMS = [];
+  (function buildTerms() {
+    const map = {};
     Object.keys(KW).forEach(w => {
-      let hits = 0;
-      for (const term of KW[w]) {
-        const k = norm(term);
-        if (k.length >= 2 && queryNorm.indexOf(k) >= 0) hits++;
+      KW[w].forEach(term => {
+        const k = liteNorm(term);
+        if (!k) return;
+        if (!map[k]) { map[k] = { key: k, weeks: {}, aliases: { k: true } }; TERMS.push(map[k]); }
+        map[k].weeks[w] = true;
+      });
+    });
+    SYN_GROUPS.forEach(group => {
+      const ks = group.map(liteNorm).filter(Boolean);
+      const weeksSet = {};
+      const aliases = {};
+      ks.forEach(k => {
+        aliases[k] = true;
+        if (map[k]) Object.keys(map[k].weeks).forEach(w => { weeksSet[w] = true; });
+      });
+      const merged = TERMS.find(t => ks.indexOf(t.key) >= 0);
+      const target = merged || { key: ks[0], weeks: {}, aliases: {} };
+      if (!merged) TERMS.push(target);
+      Object.keys(weeksSet).forEach(w => { target.weeks[w] = true; });
+      Object.keys(aliases).forEach(a => { target.aliases[a] = true; });
+      // 同一组里的其它条目也指向同一份别名与周集合
+      ks.forEach(k => {
+        if (map[k] && map[k] !== target) {
+          Object.keys(aliases).forEach(a => { map[k].aliases[a] = true; });
+          Object.keys(weeksSet).forEach(w => { map[k].weeks[w] = true; });
+        }
+      });
+    });
+  })();
+
+  /** 查询里出现了哪些术语（返回 {weeks:{}, aliases:[]} 列表） */
+  function queryTerms(queryLite) {
+    const out = [];
+    TERMS.forEach(t => {
+      if (queryLite.indexOf(t.key) >= 0) {
+        out.push({ key: t.key, weeks: t.weeks, aliases: Object.keys(t.aliases) });
       }
-      if (hits > 0) bonus[w] = Math.min(hits, 3) * 0.45;
+    });
+    return out;
+  }
+
+  /** 周术语命中加分：查询里出现了某周的专有术语，该周的页整体加分 */
+  function weekBonus(queryTermsList) {
+    const bonus = {};
+    queryTermsList.forEach(x => {
+      // 长术语更可信（4 字以上算满权重），单字符符号如 β、d' 只给一半
+      const wgt = x.key.length >= 4 ? 0.45 : (x.key.length >= 2 ? 0.4 : 0.3);
+      Object.keys(x.weeks).forEach(w => {
+        bonus[w] = Math.min((bonus[w] || 0) + wgt, 1.35);
+      });
     });
     return bonus;
   }
@@ -110,15 +183,16 @@
     const queryNorm = norm(query);
     const clean = stripStop(queryNorm);
     const Q = bigrams(clean);
-    const bonus = weekBonus(queryNorm);
+    const termsInQuery = queryTerms(liteNorm(query));
+    const bonus = weekBonus(termsInQuery);
 
-    if (!Q.size || !PAGES.length) {
+    if ((!Q.size && !termsInQuery.length) || !PAGES.length) {
       return { weeks: [], pages: [], cites: [], debug: { clean: clean, qBigrams: 0, note: "查询为空或没有讲义库" } };
     }
 
-    // 硬门槛：命中 ≥2 个 bigram，或与某页有 ≥3 字连续重合。
-    // 前者挡掉「今天天气」碰上「今天分五段」这种巧合（只共 1 个 bigram），
-    // 后者放过「共享心智模型」这类查询 —— 术语没分好词，但连续 3 字对上了就是真相关。
+    // 硬门槛：命中 ≥2 个 bigram，或与某页有 ≥3 字连续重合，或命中 ≥2 个周术语。
+    // 前两条挡巧合（「今天天气」碰上「今天分五段」），第三条专门救符号型提问：
+    // 「d′ 和 β 差在哪」拆不出有意义的 bigram，但术语表里 d' 和 β 都在。
     const minHits = Q.size <= 1 ? 1 : 2;
 
     const scored = [];
@@ -127,17 +201,33 @@
       const ix = indexOf(idx);
       const hits = overlap(Q, ix.P);
       const run3 = hasRun(clean, ix.full, 3);
-      if (hits < minHits && !run3) continue;
+      let termScore = 0, ownHits = 0;
+      termsInQuery.forEach(x => {
+        let best = 0, found = false;
+        x.aliases.forEach(a => {
+          if (!a) return;
+          if (ix.liteT.indexOf(a) >= 0) { if (0.55 > best) best = 0.55; found = true; }
+          else if (ix.liteB.indexOf(a) >= 0) { if (0.18 > best) best = 0.18; found = true; }
+        });
+        if (!found) return;
+        const own = !!x.weeks[pg.w];   // 这一页所属的周，正好是术语归属的周
+        if (own) ownHits++;
+        // 外周的命中只算一半：W1 是全课总览，几乎每个词都提过一句，
+        // 不折半的话任何问题都会被 W1 抢走。
+        termScore += best * (own ? 1 : 0.5);
+      });
+      const strongTerm = termScore >= 0.5 || ownHits >= 1;
+      if (hits < minHits && !run3 && !strongTerm) continue;
       const th = overlap(Q, ix.T);
-      const cos = hits / Math.sqrt(Q.size * Math.max(ix.P.size, 1));
-      const tcos = th / Math.sqrt(Q.size * Math.max(ix.T.size, 1));
-      const score = cos + tcos * 2.2 + (run3 ? 0.08 : 0) + (bonus[pg.w] || 0);
+      const cos = hits / Math.sqrt(Math.max(Q.size, 1) * Math.max(ix.P.size, 1));
+      const tcos = th / Math.sqrt(Math.max(Q.size, 1) * Math.max(ix.T.size, 1));
+      const score = cos + tcos * 2.2 + (run3 ? 0.08 : 0) + termScore + (bonus[pg.w] || 0);
       if (score < threshold) continue;
       // 该周没有任何术语支撑，且只是弱匹配 → 丢掉。
       // 例：问「共享心智模型」（课程未讲）时，靠"模型""协作"会凑到 W7/W2，
       // 这种材料给模型反而诱导它硬答。宁可返回空，让它老实说"课件没讲"。
-      if (!(bonus[pg.w] > 0) && score < 0.9) continue;
-      scored.push({ i: pg.i, w: pg.w, p: pg.p, t: pg.t, x: pg.x, score: score, hits: hits });
+      if (!(bonus[pg.w] > 0) && termScore < 0.5 && score < 0.9) continue;
+      scored.push({ i: pg.i, w: pg.w, p: pg.p, t: pg.t, x: pg.x, score: score, hits: hits + ownHits });
     }
 
     if (!scored.length) {
@@ -146,15 +236,21 @@
 
     scored.sort((a, b) => b.score - a.score);
 
-    // 聚合到周
+    // 聚合到周：用「最好的几页」而不是「所有页求和」。
+    // 求和会让页多的周赢——问 NASA-TLX 时 W8 有十来页都提过一句"负荷"，
+    // 加起来比 W10 那张真正讲 NASA-TLX 的页还高，答出来就跑到态势感知去了。
     const acc = {};
     scored.forEach(o => {
-      if (!acc[o.w]) acc[o.w] = { w: o.w, score: 0, n: 0, best: 0 };
-      acc[o.w].score += o.score;
+      if (!acc[o.w]) acc[o.w] = { w: o.w, scores: [], n: 0 };
+      acc[o.w].scores.push(o.score);
       acc[o.w].n++;
-      if (o.score > acc[o.w].best) acc[o.w].best = o.score;
     });
-    const ranked = Object.keys(acc).map(k => acc[k]).sort((a, b) => b.score - a.score);
+    const ranked = Object.keys(acc).map(k => {
+      const arr = acc[k].scores.slice().sort((a, b) => b - a);
+      const top = arr.slice(0, 4);
+      const s = top[0] + 0.3 * top.slice(1).reduce((a, b) => a + b, 0);
+      return { w: k, score: s, n: arr.length, best: top[0] };
+    }).sort((a, b) => b.score - a.score);
 
     // 通常取 1–2 周；若第 3 周与第 2 周接近，也带上（跨周问题如"7 和 4"）
     const keep = [ranked[0].w];
@@ -183,7 +279,9 @@
     // 按周次、页码排序，读起来像一份连贯的讲义
     picked.sort((a, b) => (WEEK_ORDER.indexOf(a.w) - WEEK_ORDER.indexOf(b.w)) || (parseInt(a.p, 10) - parseInt(b.p, 10)));
 
-    const weeks = keep.map(w => ({ w: w, score: acc[w].score, pages: picked.filter(o => o.w === w).length }));
+    const scoreOf = {};
+    ranked.forEach(r => { scoreOf[r.w] = r.score; });
+    const weeks = keep.map(w => ({ w: w, score: scoreOf[w] || 0, pages: picked.filter(o => o.w === w).length }));
     const cites = weeks.map(x => {
       const ps = picked.filter(o => o.w === x.w).map(o => parseInt(o.p, 10)).sort((a, b) => a - b);
       const ranges = [];
@@ -204,6 +302,7 @@
       debug: {
         clean: clean,
         qBigrams: Q.size,
+        terms: termsInQuery.map(x => x.w + ":" + x.t).slice(0, 12),
         bonus: bonus,
         scanned: scored.length,
         chars: used,
