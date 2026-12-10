@@ -66,11 +66,11 @@
   }
 
   function sysPrompt(r) {
-    const scope = P.scopeTable ? "范围处理：" + P.scopeTable.map(s => `${s.type}=${s.handle}`).join("；") : "";
-    return [P.identity, P.identityDrift || "", P.tone, (P.toneRules || []).join(" "), P.boundary,
-      "红线：" + P.redlines.join("；"),
-      "回答时先给结论，每个知识点末行固定给出处；不确定就明说“课件这一页没有展开，我不确定”，不要编造；先纠正错误前提再回答；不得以“我是 AI 助手，无法……”开场。",
-      scope, "评测版本：" + $("#verSel").value].filter(Boolean).join("\n");
+    // 与对话页共用 prompt.js；评测时同样注入检索到的课件讲义，
+    // 这样评测的才是学生真正用的那个智能体，而不是另一套空口配置。
+    const hit = window.Retrieval.search(r.q, { budget: 8000, maxPages: 12 });
+    r._hit = hit;  // 留着，标签页可以核对这一题到底检索到了哪些页
+    return window.Prompt.build(P, hit, r.q, { version: $("#verSel").value, deep: window.DEEPDIVE });
   }
 
   async function ask(r) {
@@ -132,7 +132,11 @@
   }
 
   function save() {
-    try { localStorage.setItem("hw3_eval_" + $("#verSel").value, JSON.stringify(results)); } catch (_) {}
+    try {
+      // 检索结果（_hit）只在本次运行有用，存进 localStorage 会把体积撑大十几倍
+      const slim = results.map(r => { const o = Object.assign({}, r); delete o._hit; return o; });
+      localStorage.setItem("hw3_eval_" + $("#verSel").value, JSON.stringify(slim));
+    } catch (_) {}
   }
   function load() {
     try {

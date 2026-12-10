@@ -15,7 +15,7 @@ window.APP_CONFIG = {
   VERSION: "v1",                     // dev / v1 / v2
 
   TEMPERATURE: 0.3,                  // 0–1.5，越低越稳定；知识题建议 0.2–0.5
-  MAX_TOKENS: 1200,                  // 单次回答上限（服务端 ≤ 2000）
+  MAX_TOKENS: 2000,                  // 单次回答上限（服务端上限 2000；"详细讲讲"类问题需要空间）
   KEEP_TURNS: 6,                     // 多轮只发最近 N 轮（记忆窗口）
   REQUEST_TIMEOUT_MS: 30000,         // 前端超时（毫秒）
 

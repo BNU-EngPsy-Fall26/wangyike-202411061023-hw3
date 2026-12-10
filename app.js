@@ -6,6 +6,7 @@
 (function () {
   "use strict";
   const CFG = window.APP_CONFIG;
+  // 知识卡（cards.js）现在只作「周概览/出处索引」；答题材料改由 retrieval.js 检索课件页原文
   const CARDS = window.KNOWLEDGE_CARDS || [];
   const PERSONA = window.PERSONA;
   const DEEP = window.DEEPDIVE;
@@ -71,54 +72,17 @@
   }
 
   /* ---------- 本地检索：为回答提供出处并注入上下文 ---------- */
+  /* ---------- 检索：命中课件「页」原文（实现见 retrieval.js）----------
+   * 老做法是在 10 张 200 字的摘要卡上做字符匹配，结果只有 FAQ 原句能命中，
+   * 其它问题要么检索不到、要么凑一堆无关卡片。现在改为在 360 张课件页原文上检索，
+   * 命中的页整段注入 system prompt，模型就有真材料可展开，而不是靠常识糊。 */
   function retrieve(query) {
-    const q = query.toLowerCase();
-    const scored = CARDS.map((card) => {
-      let score = 0;
-      const hay = [card.title, card.summary, ...card.points.map(p => p.text), ...(card.faq || [])].join(" ").toLowerCase();
-      if (hay.includes(q)) score += 3;
-      // 逐字/关键字匹配
-      const keys = query.replace(/[，。？！、\s]/g, "").split("");
-      keys.forEach((k) => { if (k.length && hay.includes(k.toLowerCase())) score += 0.15; });
-      (card.faq || []).forEach((f) => { if (query.includes(f) || f.includes(query)) score += 4; });
-      if (DEEP && (query.includes("深挖") || /工作记忆|七|四|组块|7±2|4±1/.test(query))) {
-        if (card.id === "W9") score += 2;
-      }
-      return { card, score };
-    }).filter(x => x.score > 0.4).sort((a, b) => b.score - a.score);
-
-    const top = scored.slice(0, 2).map(x => x.card);
-    const cites = top.flatMap(c => c.points.slice(0, 3).map(p => ({ week: c.week, text: p.text, source: p.source })));
-    return { cards: top, cites };
+    return window.Retrieval.search(query, { budget: 8000, maxPages: 12 });
   }
 
-  function buildSystemPrompt(retrieved) {
-    const context = retrieved.cards.map(c =>
-      `【${c.week} ${c.title}】${c.summary}\n` + c.points.map(p => `- ${p.text}（出处：${p.source}）`).join("\n")
-    ).join("\n\n");
-    const deep = (retrieved.cards.some(c => c.id === "W9") && DEEP)
-      ? `\n\n【深挖技能 W9·工作记忆】\n` +
-        `触发词：${(DEEP.triggers || []).join("、")}\n` +
-        `三步流程：${(DEEP.threeStepFlow || []).join(" ")}\n` +
-        `高频误读：${(DEEP.misreadTable || []).map(m => m.misread + "→" + m.correct).join("；")}\n` +
-        DEEP.skills.map(s => `${s.name}: ${s.steps.join(' / ')}`).join("\n")
-      : "";
-    const scope = PERSONA.scopeTable
-      ? "\n范围处理：" + PERSONA.scopeTable.map(s => `${s.type}=${s.handle}`).join("；")
-      : "";
-    return [
-      PERSONA.identity,
-      PERSONA.identityDrift || "",
-      PERSONA.tone,
-      (PERSONA.toneRules || []).join(" "),
-      PERSONA.boundary,
-      "红线：" + PERSONA.redlines.join("；"),
-      "回答时先给结论，每个知识点末行固定给出处（如「出处：W9 p11–13；Miller (1956)」），最后点一句对设计的含义；不确定就明说“课件这一页没有展开，我不确定”，不要编造；不得以“我是 AI 助手，无法……”开场。",
-      scope,
-      context ? "\n以下是可能相关的课程知识卡，仅供参考，须判断是否真的相关：\n" + context : "",
-      deep,
-      `\n当前评测版本：${CFG.VERSION}`
-    ].filter(Boolean).join("\n");
+  function buildSystemPrompt(hit, query) {
+    // 统一由 prompt.js 构造，保证对话页与评测台用的是同一套材料与规则
+    return window.Prompt.build(PERSONA, hit, query, { version: CFG.VERSION, deep: DEEP });
   }
 
   /* ---------- 调用课程代理（统一走 api.js，协议见该文件）---------- */
@@ -146,9 +110,9 @@
       const c = document.createElement("div");
       c.className = "cite";
       const uniq = [];
-      cites.forEach(x => { if (!uniq.some(u => u.source === x.source)) uniq.push(x); });
-      c.innerHTML = "<b>参考出处（来自课程课件）</b><ul>" +
-        uniq.slice(0, 4).map(x => `<li>${x.week}：${x.source}</li>`).join("") + "</ul>";
+      cites.forEach(x => { if (!uniq.some(u => u.week === x.week)) uniq.push(x); });
+      c.innerHTML = "<b>参考出处（课程课件页）</b><ul>" +
+        uniq.slice(0, 4).map(x => `<li>${x.week}：p${x.pages}</li>`).join("") + "</ul>";
       bub.appendChild(c);
     }
     wrap.appendChild(av); wrap.appendChild(bub);
@@ -168,8 +132,8 @@
     sendBtn.disabled = true;
     typingEl.hidden = false;
 
-    const retrieved = retrieve(q);
-    const system = buildSystemPrompt(retrieved);
+    const hit = retrieve(q);
+    const system = buildSystemPrompt(hit, q);
     // system 作为独立字段发送；messages 只放对话轮次，最后一条是当前提问
     const messages = history.concat([{ role: "user", content: q }]);
 
@@ -185,10 +149,10 @@
       return;
     }
 
-    addMsg("bot", answer, retrieved.cites);
+    addMsg("bot", answer, hit.cites);
     history.push({ role: "user", content: q }, { role: "assistant", content: answer });
     history = history.slice(-CFG.KEEP_TURNS * 2);
-    sessionLog.push({ version: CFG.VERSION, q, answer, cites: retrieved.cites.length, ts: Date.now() });
+    sessionLog.push({ version: CFG.VERSION, q, answer, cites: hit.cites.length, ts: Date.now() });
     try { localStorage.setItem("hw3_session_log", JSON.stringify(sessionLog)); } catch (_) {}
     typingEl.hidden = true;
     sendBtn.disabled = false;
