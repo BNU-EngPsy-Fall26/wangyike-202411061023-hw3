@@ -36,6 +36,10 @@
 
   const PUNCT = /[\s，。？！、：；（）()「」『』“”‘’"'’\-—–·…\/\\|,.!?;:%\[\]{}<>《》〈〉=+*&^$#@~`]+/g;
 
+  /* 事务 / 行政页：作业要求、提交方式、评分标准、实验操作说明。
+   * 这类页常把本周所有术语列一遍，检索分数虚高，但真正讲知识的是别的页 */
+  const ADMIN_PAGE = /作业|提交|评分|操作说明|学习目标/;
+
   function norm(s) {
     let t = String(s == null ? "" : s).toLowerCase();
     if (t.normalize) { try { t = t.normalize("NFKC"); } catch (e) { /* 老浏览器忽略 */ } }
@@ -96,6 +100,32 @@
     return INDEX[idx];
   }
 
+  /* IDF：让「条形」「饼图」这种只在少数页出现的字组有分量，
+   * 「数据」「同一」「好读」这种满课都是的字组几乎不算分。
+   * 没有这一层时，问「条形图为什么比饼图好读」，靠"数据""一图"凑分的短页
+   * 会把真正讲 Cleveland–McGill 的那页挤下去（v2.1 之前实测：p146 排在第 6 位）。
+   * 全库统计一次、按页缓存范数，评测台连跑 15 题也不会重复算。 */
+  let DF = null, DOCN = 0;
+  const PNORM = [], TNORM = [];
+  function buildDF() {
+    if (DF) return;
+    DF = Object.create(null);
+    for (let i = 0; i < PAGES.length; i++) {
+      const ix = indexOf(i);
+      DOCN++;
+      ix.P.forEach(g => { DF[g] = (DF[g] || 0) + 1; });
+    }
+  }
+  function idf(g) {
+    return Math.log((DOCN + 1) / ((DF[g] || 0) + 1)) + 1;
+  }
+  function setNorm(set, store, idx) {
+    if (store[idx] != null) return store[idx];
+    let s = 0;
+    set.forEach(g => { const w = idf(g); s += w * w; });
+    return (store[idx] = Math.sqrt(s) || 1);
+  }
+
   /* 同义组：同一个概念的几种叫法要能互相命中。
    * 课程讲义里「情境意识」几乎都写成「态势感知」，学生按教材写「情境意识」就查不到；
    * 「认知负荷 / 心理负荷 / 工作负荷」在教学里也是同一件事的三个口径。 */
@@ -108,7 +138,16 @@
     ["告警", "报警", "alert"],
     ["误报", "虚警", "false alarm"],
     ["颜色编码", "色彩编码"],
-    ["工作记忆", "短时记忆"]
+    ["工作记忆", "短时记忆"],
+    /* 图表/图示类：学生按教材写「条形图、饼图」，课件里也写「柱形图、饼状图」，
+     * 中间还会夹一句「折线图」。不归一化的话，问「条形图为什么比饼图好读」
+     * 会被判成"课件没讲过"——这正是 v2.1 修的那个 bug。 */
+    ["条形图", "柱形图", "柱状图", "条图", "bar chart"],
+    ["饼图", "饼形图", "饼状图", "扇形图", "pie chart"],
+    ["折线图", "曲线图", "line chart", "line graph"],
+    ["图表知觉", "图形知觉", "数据可视化", "可视化", "读图"],
+    ["突现特征", "涌现特征", "emergent feature"],
+    ["共同基线", "同一基线", "对齐基线", "共基线"]
   ];
 
   /* 术语索引：术语 -> {weeks: 属于哪几周, aliases: 同义说法} */
@@ -119,7 +158,14 @@
       KW[w].forEach(term => {
         const k = liteNorm(term);
         if (!k) return;
-        if (!map[k]) { map[k] = { key: k, weeks: {}, aliases: { k: true } }; TERMS.push(map[k]); }
+        // 注意这里是计算属性：写成 { k: true } 的话每个术语的别名都会变成字符串 "k"，
+        // 于是任何标题里带字母 k 的页（Kim、Kraft…）都能白拿 0.55 分。v2.1 之前就是这个 bug。
+        if (!map[k]) {
+          const aliases = {};
+          aliases[k] = true;
+          map[k] = { key: k, weeks: {}, aliases: aliases };
+          TERMS.push(map[k]);
+        }
         map[k].weeks[w] = true;
       });
     });
@@ -146,12 +192,25 @@
     });
   })();
 
+  /* 别名长度下限：中文两字（注意、刻度）够用，但拉丁短串会误命中——
+   * 「sa」在「SAGAT」里、「fit」在「fitness」里都能匹配上。所以纯字母数字别名要求 ≥3 字符；
+   * 但「d'」「β」这类带符号的真术语要放过，否则问 d′ 和 β 差在哪会一句都检索不到。 */
+  const CJK = /[\u4e00-\u9fa5]/;
+  const PURE_ALNUM = /^[a-z0-9]+$/;
+  function usableAlias(a) {
+    if (!a) return false;
+    if (CJK.test(a)) return a.length >= 2;
+    if (a.length >= 3) return true;
+    return !PURE_ALNUM.test(a);
+  }
+
   /** 查询里出现了哪些术语（返回 {weeks:{}, aliases:[]} 列表） */
   function queryTerms(queryLite) {
     const out = [];
     TERMS.forEach(t => {
+      if (!usableAlias(t.key)) return;
       if (queryLite.indexOf(t.key) >= 0) {
-        out.push({ key: t.key, weeks: t.weeks, aliases: Object.keys(t.aliases) });
+        out.push({ key: t.key, t: t.key, weeks: t.weeks, aliases: Object.keys(t.aliases) });
       }
     });
     return out;
@@ -195,43 +254,90 @@
     // 「d′ 和 β 差在哪」拆不出有意义的 bigram，但术语表里 d' 和 β 都在。
     const minHits = Q.size <= 1 ? 1 : 2;
 
-    const scored = [];
-    for (let idx = 0; idx < PAGES.length; idx++) {
-      const pg = PAGES[idx];
-      const ix = indexOf(idx);
-      const hits = overlap(Q, ix.P);
-      const run3 = hasRun(clean, ix.full, 3);
-      let termScore = 0, ownHits = 0;
-      termsInQuery.forEach(x => {
-        let best = 0, found = false;
-        x.aliases.forEach(a => {
-          if (!a) return;
-          if (ix.liteT.indexOf(a) >= 0) { if (0.55 > best) best = 0.55; found = true; }
-          else if (ix.liteB.indexOf(a) >= 0) { if (0.18 > best) best = 0.18; found = true; }
+    buildDF();
+    // 查询向量的加权长度：稀有字组占大头
+    let qw = 0;
+    Q.forEach(g => { const w = idf(g); qw += w * w; });
+    qw = Math.sqrt(qw) || 1;
+
+    /* 一次打分遍历。relaxed = 兜底模式：
+     * 只在严格模式下"零命中"时才跑，专救那些术语表没收录、但课件里确实讲过的说法
+     * （典型：「同样一组数据为什么条形图比饼图好读」——课件 W7 p143/144/146 现成就有，
+     * 但旧规则要求本页术语命中，术语表里没有"条形图"，于是整页被丢掉，答成"课件没讲"）。
+     * 兜底只认字面证据，且最多取 3 页，避免把不相干的页塞给模型。 */
+    function runPass(relaxed) {
+      const out = [];
+      const thr = relaxed ? 0.03 : threshold;
+      const collect = !!opts.explain;
+      for (let idx = 0; idx < PAGES.length; idx++) {
+        const pg = PAGES[idx];
+        const ix = indexOf(idx);
+        const hits = overlap(Q, ix.P);
+        const run3 = hasRun(clean, ix.full, 3);
+        let termScore = 0, ownHits = 0;
+        const hitAlias = collect ? [] : null;
+        termsInQuery.forEach(x => {
+          let best = 0, found = false;
+          x.aliases.forEach(a => {
+            if (!usableAlias(a)) return;
+            if (ix.liteT.indexOf(a) >= 0) {
+              if (0.55 > best) best = 0.55; found = true;
+              if (collect) hitAlias.push(a + "@T");
+            } else if (ix.liteB.indexOf(a) >= 0) {
+              if (0.18 > best) best = 0.18; found = true;
+              if (collect) hitAlias.push(a + "@B");
+            }
+          });
+          if (!found) return;
+          const own = !!x.weeks[pg.w];   // 这一页所属的周，正好是术语归属的周
+          if (own) ownHits++;
+          // 外周的命中只算一半：W1 是全课总览，几乎每个词都提过一句，
+          // 不折半的话任何问题都会被 W1 抢走。
+          termScore += best * (own ? 1 : 0.5);
         });
-        if (!found) return;
-        const own = !!x.weeks[pg.w];   // 这一页所属的周，正好是术语归属的周
-        if (own) ownHits++;
-        // 外周的命中只算一半：W1 是全课总览，几乎每个词都提过一句，
-        // 不折半的话任何问题都会被 W1 抢走。
-        termScore += best * (own ? 1 : 0.5);
-      });
-      const strongTerm = termScore >= 0.5 || ownHits >= 1;
-      if (hits < minHits && !run3 && !strongTerm) continue;
-      const th = overlap(Q, ix.T);
-      const cos = hits / Math.sqrt(Math.max(Q.size, 1) * Math.max(ix.P.size, 1));
-      const tcos = th / Math.sqrt(Math.max(Q.size, 1) * Math.max(ix.T.size, 1));
-      const score = cos + tcos * 2.2 + (run3 ? 0.08 : 0) + termScore + (bonus[pg.w] || 0);
-      if (score < threshold) continue;
-      // 该周没有任何术语支撑，且只是弱匹配 → 丢掉。
-      // 例：问「共享心智模型」（课程未讲）时，靠"模型""协作"会凑到 W7/W2，
-      // 这种材料给模型反而诱导它硬答。宁可返回空，让它老实说"课件没讲"。
-      if (!(bonus[pg.w] > 0) && termScore < 0.5 && score < 0.9) continue;
-      scored.push({ i: pg.i, w: pg.w, p: pg.p, t: pg.t, x: pg.x, score: score, hits: hits + ownHits });
+        const strongTerm = termScore >= 0.5 || ownHits >= 1;
+        if (relaxed) {
+          if (!(run3 || hits >= 3)) continue;   // 兜底只认"有字的证据"
+        } else if (hits < minHits && !run3 && !strongTerm) {
+          continue;
+        }
+        // 加权余弦：分子只累加两边都有的字组的 idf²，分母是各自加权范数
+        let dot = 0, tdot = 0;
+        Q.forEach(g => {
+          if (ix.P.has(g)) { const w = idf(g); dot += w * w; }
+          if (ix.T.has(g)) { const w = idf(g); tdot += w * w; }
+        });
+        const cos = dot / (qw * setNorm(ix.P, PNORM, idx));
+        const tcos = tdot / (qw * setNorm(ix.T, TNORM, idx));
+        let score = cos + tcos * 2.2 + (run3 ? 0.08 : 0) + termScore + (bonus[pg.w] || 0);
+        // 作业/提交/评分这类页常常把本周术语全列一遍，命中率虚高但不是答案所在，压一档
+        if (ADMIN_PAGE.test(pg.t)) score *= 0.82;
+        if (score < thr) continue;
+        if (!relaxed) {
+          // 该周没有任何术语支撑，且只是弱匹配 → 丢掉。
+          // 例：问「共享心智模型」（课程未讲）时，靠"模型""协作"会凑到 W7/W2，
+          // 这种材料给模型反而诱导它硬答。宁可返回空，让它老实说"课件没讲"。
+          // 但"≥3 字连续重合"或"≥3 个 bigram 同时命中"是字面上的硬证据（多半是术语本身
+          // 就在这一页），不能再按弱匹配丢掉。
+          const strongSurface = run3 || hits >= 3;
+          if (!(bonus[pg.w] > 0) && termScore < 0.5 && !strongSurface && score < 0.9) continue;
+        }
+        out.push({ i: pg.i, w: pg.w, p: pg.p, t: pg.t, x: pg.x, score: score, hits: hits + ownHits,
+          parts: { cos: cos, tcos: tcos, run3: run3 ? 0.08 : 0, term: termScore, wk: bonus[pg.w] || 0,
+            alias: opts.explain ? hitAlias : undefined } });
+      }
+      return out;
+    }
+
+    let scored = runPass(false);
+    let loose = false;
+    if (!scored.length) {
+      scored = runPass(true);
+      loose = scored.length > 0;
     }
 
     if (!scored.length) {
-      return { weeks: [], pages: [], cites: [], debug: { clean: clean, qBigrams: Q.size, minHits: minHits, note: "没有页命中" } };
+      return { weeks: [], pages: [], cites: [], loose: false, debug: { clean: clean, qBigrams: Q.size, minHits: minHits, note: "没有页命中" } };
     }
 
     scored.sort((a, b) => b.score - a.score);
@@ -257,14 +363,16 @@
     if (ranked[1] && ranked[1].score >= ranked[0].score * 0.25) keep.push(ranked[1].w);
     if (ranked[2] && ranked[2].score >= ranked[0].score * 0.6 && keep.length < 3) keep.push(ranked[2].w);
 
-    // 在这几周里挑页，控制总字数
+    // 在这几周里挑页，控制总字数。兜底模式下只取 3 页：宁可少给，
+    // 也别把只是"字面像"的页当成依据堆给模型。
+    const pageCap = loose ? 3 : maxPages;
     const allowed = {};
     keep.forEach(w => { allowed[w] = true; });
     const picked = [];
     let used = 0;
     for (const o of scored) {
       if (!allowed[o.w]) continue;
-      if (picked.length >= maxPages) break;
+      if (picked.length >= pageCap) break;
       if (used + o.x.length > budget && picked.length >= 3) break;
       picked.push(o);
       used += o.x.length;
@@ -299,14 +407,17 @@
       weeks: weeks,
       pages: picked,
       cites: cites,
+      loose: loose,     // true = 这批页只是字面相近，须在回答里声明"不确定是不是这一页"
       debug: {
         clean: clean,
         qBigrams: Q.size,
-        terms: termsInQuery.map(x => x.w + ":" + x.t).slice(0, 12),
+        loose: loose,
+        terms: termsInQuery.map(x => Object.keys(x.weeks).join("/") + ":" + x.t).slice(0, 12),
         bonus: bonus,
         scanned: scored.length,
         chars: used,
-        top: scored.slice(0, 5).map(o => o.w + "p" + o.p + "(" + o.score.toFixed(2) + ")")
+        top: scored.slice(0, 5).map(o => o.w + "p" + o.p + "(" + o.score.toFixed(2) + ")"),
+        explain: opts.explain ? scored.slice(0, 8).map(o => o.w + "p" + o.p + " " + JSON.stringify(o.parts)) : undefined
       }
     };
   }
@@ -333,5 +444,8 @@
     return hit.cites.map(c => c.week + " p" + c.pages).join("；");
   }
 
-  window.Retrieval = { search: search, context: context, citeLine: citeLine, _norm: norm, _bigrams: bigrams };
+  window.Retrieval = {
+    search: search, context: context, citeLine: citeLine,
+    _norm: norm, _bigrams: bigrams, _terms: TERMS, _syn: SYN_GROUPS, _liteNorm: liteNorm
+  };
 })();
