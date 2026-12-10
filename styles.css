@@ -1,0 +1,66 @@
+:root{
+  --bg:#f5f7fa; --card:#fff; --ink:#1f2733; --muted:#667085; --line:#e4e8ef;
+  --brand:#2563eb; --brand-soft:#eaf1ff; --ok:#0f9d58; --warn:#b26a00; --err:#c0392b;
+  --user:#2563eb; --bot:#fff;
+  --radius:14px;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  font-size:15px;line-height:1.65}
+.app{max-width:860px;margin:0 auto;min-height:100vh;display:flex;flex-direction:column;
+  background:var(--card);box-shadow:0 0 0 1px var(--line)}
+.topbar{display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:14px 18px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--card);z-index:5}
+.brand{display:flex;align-items:center;gap:12px}
+.logo{width:42px;height:42px;border-radius:12px;background:var(--brand);color:#fff;
+  display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:600}
+.topbar h1{font-size:16px;margin:0}
+.sub{margin:0;font-size:12px;color:var(--muted)}
+.top-actions{display:flex;align-items:center;gap:8px}
+.ver{font-size:12px;background:var(--brand-soft);color:var(--brand);padding:2px 10px;border-radius:20px}
+.btn{border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:9px;
+  padding:8px 14px;font-size:14px;cursor:pointer;text-decoration:none;display:inline-block}
+.btn:hover{border-color:var(--brand)}
+.btn.ghost{background:#fff}
+.btn.primary{background:var(--brand);color:#fff;border-color:var(--brand)}
+.btn.primary:disabled{opacity:.5;cursor:not-allowed}
+.setup-hint{display:block;margin:12px 18px 0;padding:10px 12px;background:#fdecea;border:1px solid #f3b6ae;border-radius:10px;color:var(--err);font-size:12.5px}
+.setup-hint a{color:var(--err)}
+.disclosure{display:flex;gap:10px;align-items:flex-start;margin:12px 18px 0;padding:10px 12px;
+  background:#fff8e6;border:1px solid #f2dfa8;border-radius:10px;color:#7a5a00;font-size:12.5px}
+.dot{flex:none;width:18px;height:18px;border-radius:50%;background:#e0a800;color:#fff;
+  font-weight:600;font-size:12px;display:flex;align-items:center;justify-content:center}
+.chat{flex:1;overflow-y:auto;padding:18px;display:flex;flex-direction:column;gap:16px}
+.welcome{margin:auto;text-align:center;max-width:520px;color:var(--muted)}
+.welcome-icon{width:64px;height:64px;margin:0 auto 12px;border-radius:18px;background:var(--brand);
+  color:#fff;font-size:28px;display:flex;align-items:center;justify-content:center}
+.welcome h2{color:var(--ink);margin:8px 0}
+.chips{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:18px}
+.chip{border:1px solid var(--line);background:#fff;border-radius:20px;padding:7px 14px;
+  font-size:13px;cursor:pointer;color:var(--brand)}
+.chip:hover{background:var(--brand-soft)}
+.msg{display:flex;gap:10px;max-width:92%}
+.msg.user{align-self:flex-end;flex-direction:row-reverse}
+.avatar{flex:none;width:32px;height:32px;border-radius:9px;background:var(--brand-soft);
+  color:var(--brand);font-size:13px;display:flex;align-items:center;justify-content:center;font-weight:600}
+.msg.user .avatar{background:var(--brand);color:#fff}
+.bubble{background:var(--bot);border:1px solid var(--line);border-radius:var(--radius);
+  padding:12px 14px;white-space:pre-wrap;word-break:break-word}
+.msg.user .bubble{background:var(--user);color:#fff;border-color:var(--user)}
+.bubble .cite{margin-top:10px;padding-top:8px;border-top:1px dashed var(--line);font-size:12px;color:var(--muted)}
+.bubble .cite b{color:var(--ink)}
+.bubble .cite ul{margin:4px 0 0;padding-left:18px}
+.bubble .err{color:var(--err)}
+.typing{color:var(--muted);font-size:13px;padding:0 18px 6px;display:flex;align-items:center;gap:6px}
+.typing span{width:5px;height:5px;background:var(--muted);border-radius:50%;animation:blink 1s infinite}
+.typing span:nth-child(2){animation-delay:.2s}.typing span:nth-child(3){animation-delay:.4s}
+@keyframes blink{0%,60%,100%{opacity:.25}30%{opacity:1}}
+.composer-wrap{border-top:1px solid var(--line);padding:12px 18px 14px;background:var(--card);
+  position:sticky;bottom:0}
+.composer{display:flex;gap:10px;align-items:flex-end}
+.composer textarea{flex:1;resize:none;border:1px solid var(--line);border-radius:10px;
+  padding:10px 12px;font:inherit;max-height:140px;outline:none}
+.composer textarea:focus{border-color:var(--brand)}
+.footnote{text-align:center;color:var(--muted);font-size:11.5px;margin:8px 0 0}
+@media(max-width:600px){.topbar h1{font-size:14px}.sub{display:none}.msg{max-width:100%}}

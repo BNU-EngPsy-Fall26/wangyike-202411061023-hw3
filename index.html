@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>小因 · 工程心理学学习智能体</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo">因</div>
+      <div>
+        <h1 id="appName">小因 · 工程心理学学习智能体</h1>
+        <p class="sub">W1–W10 基础 · 深挖 W9 工作记忆</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <span class="ver" id="verBadge">v1</span>
+      <button id="newChatBtn" class="btn ghost" title="清空当前对话">新对话</button>
+      <a class="btn ghost" href="eval.html">评测台</a>
+    </div>
+  </header>
+
+  <div class="setup-hint" id="setupHint" hidden>
+    还未配置项目码：请到 <a href="https://attention-lab-production.up.railway.app/hw3" target="_blank" rel="noopener">课程 /hw3 页面</a>
+    创建项目，把 6 位项目码填进 <code>config.js</code> 的 <code>PROJECT</code> 后才能对话。
+  </div>
+
+  <div class="disclosure" id="disclosure">
+    <span class="dot">i</span>
+    <span id="disclosureText">加载提示中…</span>
+  </div>
+
+  <main class="chat" id="chat" aria-live="polite">
+    <div class="welcome" id="welcome">
+      <div class="welcome-icon">因</div>
+      <h2>你好，我是小因</h2>
+      <p>我可以帮你复习工程心理学 W1–W10，也能带你深挖工作记忆这一章。<br>试着问我一个概念，或让我用一个理论分析你的界面。</p>
+      <div class="chips" id="starterChips"></div>
+    </div>
+  </main>
+
+  <div class="composer-wrap">
+    <div class="typing" id="typing" hidden><span></span><span></span><span></span> 小因正在思考…</div>
+    <form id="chatForm" class="composer">
+      <textarea id="input" rows="1" placeholder="问一个工程心理学问题…（Enter 发送，Shift+Enter 换行）" autocomplete="off"></textarea>
+      <button type="submit" id="sendBtn" class="btn primary">发送</button>
+    </form>
+    <p class="footnote">仅回答课程内容 · 答案带出处 · AI 可能出错，请以课件为准</p>
+  </div>
+</div>
+
+<!-- 知识库：本地检索用于「回答显示出处」与注入上下文 -->
+<script src="config.js"></script>
+<script src="api.js"></script>
+<script src="knowledge/persona.js"></script>
+<script src="knowledge/cards.js"></script>
+<script src="knowledge/deepdive.js"></script>
+<script src="knowledge/tests.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
