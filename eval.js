@@ -78,7 +78,13 @@
     const t0 = performance.now();
     const resp = await HW3API.chat(
       [{ role: "user", content: r.q }],
-      { system: sysPrompt(r), session: "eval-" + ver + "-" + r.id, version: ver }
+      {
+        system: sysPrompt(r),
+        session: "eval-" + ver + "-" + r.id,
+        version: ver,
+        // 与对话页一致：默认简短，题面里明确要展开的才放长
+        maxTokens: window.Prompt.wantsDetail(r.q) ? 1000 : 500
+      }
     );
     return { reply: resp.reply, logId: resp.log_id, ms: performance.now() - t0 };
   }

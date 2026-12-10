@@ -4,7 +4,7 @@
  * index.html 与 eval.html 共用本文件，保证对话页与评测台的协议完全一致。
  *
  * 对外接口：
- *   HW3API.chat(messages, { system, session, version }) -> { ok, reply, log_id, latency_ms, usage, quota }
+ *   HW3API.chat(messages, { system, session, version, maxTokens }) -> { ok, reply, log_id, latency_ms, usage, quota }
  *   HW3API.label(logId, label, note)                    -> 把标签同步到课程服务器（老师核对用）
  *   HW3API.newSession()                                 -> 生成一个对话编号
  *   HW3API.renderReply(text)                            -> 安全渲染回答（防 XSS）
@@ -43,7 +43,7 @@
       session: opts.session || newSession(),
       version: opts.version || C.VERSION,
       temperature: C.TEMPERATURE,
-      max_tokens: C.MAX_TOKENS
+      max_tokens: opts.maxTokens || C.MAX_TOKENS
     };
 
     const ctrl = new AbortController();

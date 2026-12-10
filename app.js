@@ -86,11 +86,14 @@
   }
 
   /* ---------- 调用课程代理（统一走 api.js，协议见该文件）---------- */
-  async function callProxy(system, messages) {
+  /* 短答和长答给不同的 max_tokens：短答 500 就够，也让模型没有空间往长里写；
+   * 用户明确要展开时才放到 1000（服务端硬上限 2000）。 */
+  async function callProxy(system, messages, maxTokens) {
     const r = await HW3API.chat(messages, {
       system: system,
       session: session,
-      version: CFG.VERSION
+      version: CFG.VERSION,
+      maxTokens: maxTokens
     });
     return r.reply;   // 服务端返回 { ok, reply, log_id, ... }
   }
@@ -122,24 +125,33 @@
   }
 
   /* ---------- 提交 ---------- */
-  async function onSubmit(e) {
+  function onSubmit(e) {
     e.preventDefault();
     const q = inputEl.value.trim();
     if (!q || sendBtn.disabled) return;
     inputEl.value = "";
     inputEl.style.height = "auto";
-    addMsg("user", q);
+    return send(q);
+  }
+
+  /* q 用于检索与提示词；display 是气泡里显示的文字。
+   * 这里分开，是为了让「展开讲讲」这类按钮能在带上原问题术语命中同一批课件页的同时，
+   * 界面上只出现一句自然的追问。 */
+  async function send(q, opts) {
+    opts = opts || {};
+    addMsg("user", opts.display || q);
     sendBtn.disabled = true;
     typingEl.hidden = false;
 
     const hit = retrieve(q);
+    const detail = window.Prompt.wantsDetail(q);
     const system = buildSystemPrompt(hit, q);
     // system 作为独立字段发送；messages 只放对话轮次，最后一条是当前提问
     const messages = history.concat([{ role: "user", content: q }]);
 
     let answer = "";
     try {
-      answer = await callProxy(system, messages);
+      answer = await callProxy(system, messages, detail ? 1000 : 500);
     } catch (err) {
       answer = "抱歉，这次没能得到回复（" + err.message + "）。\n\n" +
         "请检查：① 是否联网；② config.js 里的 PROJECT 是否已填成你在 /hw3 创建的 6 位项目码；" +
@@ -149,7 +161,9 @@
       return;
     }
 
-    addMsg("bot", answer, hit.cites);
+    const bub = addMsg("bot", answer, hit.cites);
+    // 短答之后给一个「展开细节」入口：默认不啰嗦，想深入的人一键就能要到长篇。
+    if (!detail) addExpand(bub, q);
     history.push({ role: "user", content: q }, { role: "assistant", content: answer });
     history = history.slice(-CFG.KEEP_TURNS * 2);
     sessionLog.push({ version: CFG.VERSION, q, answer, cites: hit.cites.length, ts: Date.now() });
@@ -157,6 +171,24 @@
     typingEl.hidden = true;
     sendBtn.disabled = false;
     inputEl.focus();
+  }
+
+  /* 「展开细节」按钮：点了就以原问题为检索依据，重跑一次并要求展开 */
+  function addExpand(bub, q) {
+    const row = document.createElement("div");
+    row.className = "followup";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "chip";
+    btn.textContent = "展开讲讲细节";
+    btn.onclick = () => {
+      row.remove();
+      if (sendBtn.disabled) return;
+      send(q + " 请详细展开讲透", { display: "请详细展开讲讲" });
+    };
+    row.appendChild(btn);
+    bub.appendChild(row);
+    chatEl.scrollTop = chatEl.scrollHeight;
   }
 
   init();
