@@ -19,7 +19,8 @@ const body = {
   project: CFG.PROJECT, system: sys,
   messages: [{ role: "user", content: q }],
   session: "dbg-" + Date.now(), version: CFG.VERSION,
-  temperature: CFG.TEMPERATURE, max_tokens: 500
+  temperature: CFG.TEMPERATURE,
+  max_tokens: global.window.Prompt.wantsDetail(q) ? 1000 : 500
 };
 (async () => {
   const out = [];

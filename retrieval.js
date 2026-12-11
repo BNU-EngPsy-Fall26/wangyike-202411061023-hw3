@@ -22,6 +22,13 @@
   const PAGES = (window.LECTURE_PAGES || []).filter(p => p && p.x && p.t);
   const KW = window.WEEK_KEYWORDS || {};
   const WEEK_ORDER = ["W1", "W2", "W3", "W4", "W5", "W6", "W7", "W8", "W9", "W10"];
+  /* 课件是四个 PDF：W1-04 / W05-08 / W09 / W10。出处行按册写（学生出处地图就这么写），
+   * 页码才是同一套——按周写会变成「W3 p118」「W7 p144」，跟学生对不上。 */
+  const DECK = {
+    W1: "W1–04", W2: "W1–04", W3: "W1–04", W4: "W1–04",
+    W5: "W05–08", W6: "W05–08", W7: "W05–08", W8: "W05–08",
+    W9: "W9", W10: "W10"
+  };
 
   // 停用词：只影响"用哪些字去匹配"，不改变展示给用户的文字
   const STOP = ["请问", "请帮我", "帮我", "详细介绍", "详细讲讲", "详细说明", "详细", "具体说明",
@@ -240,9 +247,20 @@
     const threshold = opts.threshold == null ? 0.06 : opts.threshold;
 
     const queryNorm = norm(query);
-    const clean = stripStop(queryNorm);
-    const Q = bigrams(clean);
-    const termsInQuery = queryTerms(liteNorm(query));
+    let clean = stripStop(queryNorm);
+
+    /* 设计评估类提问（"评一评我们组项目的风险"）本身不带课程术语：
+     * 只靠"车载""语音助手"这类词，只能命中一两页总览，凑不出 SEEV / 多资源 /
+     * 工作记忆三条框架，答出来就是一张通用清单——正是 T3 判不合格的写法。
+     * 这里做一次显式查询扩展：**发给模型的问题不变**，只是检索时多带几个框架词，
+     * 让该进来的那几周进来。扩展内容写进 debug，方便复核为什么多给了这些页。 */
+    const DESIGN_RE = /(风险|评估|评一评|点评|改法|怎么改|如何改|设计方案|方案|项目|人因)/;
+    const FRAME_WORDS = "多资源 SEEV 工作记忆 负荷 危险区 设计";
+    const expandDesign = !opts.noExpand && clean.length >= 6 && DESIGN_RE.test(clean);
+    const scoreClean = expandDesign ? clean + norm(FRAME_WORDS) : clean;
+
+    const Q = bigrams(scoreClean);
+    const termsInQuery = queryTerms(liteNorm(expandDesign ? query + " " + FRAME_WORDS : query));
     const bonus = weekBonus(termsInQuery);
 
     if ((!Q.size && !termsInQuery.length) || !PAGES.length) {
@@ -273,7 +291,7 @@
         const pg = PAGES[idx];
         const ix = indexOf(idx);
         const hits = overlap(Q, ix.P);
-        const run3 = hasRun(clean, ix.full, 3);
+        const run3 = hasRun(scoreClean, ix.full, 3);
         let termScore = 0, ownHits = 0;
         const hitAlias = collect ? [] : null;
         termsInQuery.forEach(x => {
@@ -377,7 +395,11 @@
       picked.push(o);
       used += o.x.length;
     }
-    if (picked.length < 3) {
+    /* 页数不够时**只在本周里补**，不跨周凑数。
+     * 早先这里会从全局补到 3 页，结果「菜单不超过 7 项」除了 W9 p23 还会捎上
+     * W7 的颜色编码页和 W4 的告警页——那些页只是字面像（都提到「不超过 7」），
+     * 一带进来模型就可能引错页码。宁可只给一页，也不给看着像的页。 */
+    if (!picked.length) {
       for (const o of scored) {
         if (picked.length >= 3) break;
         if (picked.indexOf(o) < 0) { picked.push(o); used += o.x.length; }
@@ -390,18 +412,10 @@
     const scoreOf = {};
     ranked.forEach(r => { scoreOf[r.w] = r.score; });
     const weeks = keep.map(w => ({ w: w, score: scoreOf[w] || 0, pages: picked.filter(o => o.w === w).length }));
-    const cites = weeks.map(x => {
-      const ps = picked.filter(o => o.w === x.w).map(o => parseInt(o.p, 10)).sort((a, b) => a - b);
-      const ranges = [];
-      let start = ps[0], prev = ps[0];
-      for (let k = 1; k < ps.length; k++) {
-        if (ps[k] === prev + 1) { prev = ps[k]; continue; }
-        ranges.push(start === prev ? String(start) : start + "–" + prev);
-        start = prev = ps[k];
-      }
-      if (ps.length) ranges.push(start === prev ? String(start) : start + "–" + prev);
-      return { week: x.w, pages: ranges.join("、") };
-    });
+    // 出处按「册」分组，不按周：学生出处地图写的是「W1–04 p103」「W05–08 p146」，
+    // 不是「W7 p144」。同一册里 W3 与 W4 的页码本来就连续，按册合并才不会出现
+    // 「W3 p118、W4 p118」这种看着像两个页码的写法，也不会跟学生的表对不上。
+    const cites = deckGroups(picked).map(g => ({ week: g.deck, pages: g.pages }));
 
     return {
       weeks: weeks,
@@ -410,6 +424,7 @@
       loose: loose,     // true = 这批页只是字面相近，须在回答里声明"不确定是不是这一页"
       debug: {
         clean: clean,
+        expanded: expandDesign ? FRAME_WORDS : "",
         qBigrams: Q.size,
         loose: loose,
         terms: termsInQuery.map(x => Object.keys(x.weeks).join("/") + ":" + x.t).slice(0, 12),
@@ -439,9 +454,33 @@
   }
 
   /** "W9 p13–15；W7 p162" 这样的出处串 */
+  /* 页码区间压缩：[118,119,121] -> "118–119、121" */
+  function compressPages(nums) {
+    const ps = nums.filter(n => !isNaN(n)).sort((a, b) => a - b);
+    const out = [];
+    let start = ps[0], prev = ps[0];
+    for (let k = 1; k < ps.length; k++) {
+      if (ps[k] === prev + 1) { prev = ps[k]; continue; }
+      out.push(start === prev ? String(start) : start + "–" + prev);
+      start = prev = ps[k];
+    }
+    if (ps.length) out.push(start === prev ? String(start) : start + "–" + prev);
+    return out.join("、");
+  }
+
+  /* 把命中的页按册分组：W1–W4 归 "W1–04"，W5–W8 归 "W05–08"，W9/W10 各自成册 */
+  function deckGroups(pages) {
+    const byDeck = {};
+    (pages || []).forEach(p => {
+      const deck = DECK[p.w] || p.w;
+      (byDeck[deck] = byDeck[deck] || []).push(parseInt(p.p, 10));
+    });
+    return Object.keys(byDeck).map(deck => ({ deck: deck, pages: compressPages(byDeck[deck]) }));
+  }
+
   function citeLine(hit) {
-    if (!hit || !hit.cites || !hit.cites.length) return "";
-    return hit.cites.map(c => c.week + " p" + c.pages).join("；");
+    if (!hit || !hit.pages || !hit.pages.length) return "";
+    return deckGroups(hit.pages).map(g => g.deck + " p" + g.pages).join("；");
   }
 
   window.Retrieval = {
