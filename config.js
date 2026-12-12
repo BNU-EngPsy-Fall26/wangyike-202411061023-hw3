@@ -12,7 +12,7 @@
 window.APP_CONFIG = {
   LAB: "https://attention-lab-production.up.railway.app", // 课程大模型代理所在服务器
   PROJECT: "EJF3PD",                 // ← 已填：/hw3 页面创建的 6 位项目码
-  VERSION: "v1",                     // dev / v1 / v2
+  VERSION: "v2",                     // dev / v1 / v2（v1 基线见 git tag v1-baseline）
 
   TEMPERATURE: 0.3,                  // 0–1.5，越低越稳定；知识题建议 0.2–0.5
   MAX_TOKENS: 1000,                  // 兜底上限；实际按需分：短答 500（正文 ≤200 字）/ 长答 1000

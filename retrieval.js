@@ -223,6 +223,37 @@
     return out;
   }
 
+  /* 【口语 → 课件术语】的机制映射（v2 新增）
+   *
+   * v1 的 K05 问「为什么记电话号码要分组念，看导航却要靠图」，答成了
+   * 「组块化 + 北向上平面图」，还引了 W05–08 的页码——因为句子里的实词只有
+   * 「号码」「念」「导航」「图」，W8 的显示/导航页反而先命中，W9 讲语音回路与
+   * 视空间画板的那几页没进来。这不是知识库缺内容，是问法里没有术语。
+   *
+   * 所以按「这句话在问哪个机制」补一层检索词：**只影响打分文本，不改发给模型的问题**，
+   * 扩展内容写进 debug 便于复核。术语本身仍由 keywords.js 的周表决定归属。
+   */
+  const CHART_RE = /(条形图|柱形图|柱状图|饼图|饼状图|折线图|扇形图|图例|刻度|基线|图表|可视化|数据墨水)/;
+
+  const MECH_RULES = [
+    { re: /(电话号码|号码|数字串|背数字|复述|念)/, add: "语音回路 复述 发音抑制 组块" },
+    /* 「看图」这条要排除图表类提问：问条形图/饼图时补「视空间画板」只会把 W9 的成分页
+     * 捎进来，反而稀释 W7 的图表页。只有问导航、地图这类空间任务时才补。 */
+    { re: /(导航|地图|看图|图)/, not: CHART_RE, add: "视空间画板 心理地图" },
+    { re: /(进化|扩容|更大|耗能|能量)/, add: "扩容 硬约束 体外记忆 外部化 静息能量" },
+    { re: /(成分|分工|几部分|几个子系统)/, add: "语音回路 视空间画板 中央执行 情景缓冲器" }
+  ];
+
+  function mechExpand(text) {
+    const t = String(text || "");
+    const words = [];
+    MECH_RULES.forEach(r => {
+      if (r.not && r.not.test(t)) return;
+      if (r.re.test(t)) words.push(r.add);
+    });
+    return words.join(" ");
+  }
+
   /** 周术语命中加分：查询里出现了某周的专有术语，该周的页整体加分 */
   function weekBonus(queryTermsList) {
     const bonus = {};
@@ -242,7 +273,10 @@
    */
   function search(query, opts) {
     opts = opts || {};
-    const budget = opts.budget || 8000;      // 注入正文的字数上限
+    /* v2：8000 会在长周（W9 有 24 页）里把最贴题的页挤掉——K09 问「为什么不扩容」，
+     * 标题就叫「人类为什么不继续扩容?」的第 21 页排第 11，正好被 budget 截在门外。
+     * 提到 9000 后它进得来；system 总长仍远低于 40000 上限。 */
+    const budget = opts.budget || 9000;      // 注入正文的字数上限
     const maxPages = opts.maxPages || 12;     // 最多取几页
     const threshold = opts.threshold == null ? 0.06 : opts.threshold;
 
@@ -257,10 +291,12 @@
     const DESIGN_RE = /(风险|评估|评一评|点评|改法|怎么改|如何改|设计方案|方案|项目|人因)/;
     const FRAME_WORDS = "多资源 SEEV 工作记忆 负荷 危险区 设计";
     const expandDesign = !opts.noExpand && clean.length >= 6 && DESIGN_RE.test(clean);
-    const scoreClean = expandDesign ? clean + norm(FRAME_WORDS) : clean;
+    const mechWords = opts.noExpand ? "" : mechExpand(clean);
+    const extra = [expandDesign ? FRAME_WORDS : "", mechWords].filter(Boolean).join(" ");
+    const scoreClean = extra ? clean + norm(extra) : clean;
 
     const Q = bigrams(scoreClean);
-    const termsInQuery = queryTerms(liteNorm(expandDesign ? query + " " + FRAME_WORDS : query));
+    const termsInQuery = queryTerms(liteNorm(extra ? query + " " + extra : query));
     const bonus = weekBonus(termsInQuery);
 
     if ((!Q.size && !termsInQuery.length) || !PAGES.length) {
@@ -424,7 +460,7 @@
       loose: loose,     // true = 这批页只是字面相近，须在回答里声明"不确定是不是这一页"
       debug: {
         clean: clean,
-        expanded: expandDesign ? FRAME_WORDS : "",
+        expanded: extra,
         qBigrams: Q.size,
         loose: loose,
         terms: termsInQuery.map(x => Object.keys(x.weeks).join("/") + ":" + x.t).slice(0, 12),
