@@ -1,5 +1,8 @@
 # 作业三：打造一个「工程心理学学习智能体」— 小因
 
+> **在线地址（GitHub Pages，已部署）**：<https://bnu-engpsy-fall26.github.io/wangyike-202411061023-hw3/>
+> 　对话页即上条网址；评测台：<https://bnu-engpsy-fall26.github.io/wangyike-202411061023-hw3/eval.html>
+>
 > 个人独立完成 ｜ 第十一周布置 ｜ 12 月 13 日（周日）24:00
 > 满分 100 + 加分 ≤ 10
 
