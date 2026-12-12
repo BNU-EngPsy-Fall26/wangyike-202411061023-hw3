@@ -5,6 +5,9 @@
   --radius:14px;
 }
 *{box-sizing:border-box}
+/* hidden 属性必须真的隐藏：.setup-hint/.typing 自带 display，会盖掉浏览器的 [hidden]{display:none}，
+   导致「还未配置项目码」和「正在思考」这两条永远显示。这条兜底规则必须留在 class 规则之前也生效。 */
+[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);
   font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
   font-size:15px;line-height:1.65}
